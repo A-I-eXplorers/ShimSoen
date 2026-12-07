@@ -39,8 +39,7 @@
 * **시그모이드 활성화 함수:**
   $$\hat{y} = \sigma(z) = rac{1}{1 + e^{-z}}$$
 * **이진 교차 엔트로피 손실 함수 (Binary Cross-Entropy Loss):**
-  $$\mathcal{L}(y, \hat{y}) = -rac{1}{N} \sum_{i=1}^{N} \left[ y_i \log(\hat{y}_i + \epsilon) + (1 - y_i) \log(1 - \hat{y}_i + \epsilon) 
-ight] \quad (\epsilon = 10^{-15})$$
+  $$\mathcal{L}(y, \hat{y}) = -\frac{1}{N} \sum_{i=1}^{N} \left[ y_i \log(\hat{y}_i + \epsilon) + (1 - y_i) \log(1 - \hat{y}_i + \epsilon) \right] \quad (\epsilon = 10^{-15})$$
 * **경사 하강법 파라미터 업데이트:**
   $$dw = rac{1}{N} X^T (\hat{y} - y), \quad db = rac{1}{N} \sum_{i=1}^{N} (\hat{y}_i - y_i)$$
   $$w \leftarrow w - \eta \cdot dw, \quad b \leftarrow b - \eta \cdot db$$
