@@ -1,13 +1,14 @@
-# Titanic Survival Prediction: From Logistic Regression to Ensemble Learning
+# Titanic Survival Prediction: From Logistic Regression to Stacking Ensemble
 
-타이타닉(Titanic) 생존자 예측 데이터셋(`seaborn.load_dataset('titanic')`)을 활용한 2단계 실험 프로젝트입니다.
+타이타닉(Titanic) 생존자 예측 데이터셋(`seaborn.load_dataset('titanic')`)을 활용한 3단계 실험 프로젝트입니다.
 
 | 단계 | 주제 | 피처 수 | 최고 검증 정확도 |
 | :--- | :--- | :---: | :---: |
 | **Part 1** | 로지스틱 회귀 직접 구현(NumPy) vs. Scikit-learn | 6개 | `0.8045` |
 | **Part 2** | 누수 방지 전처리 · 피처 엔지니어링 · 앙상블/Voting 전략 비교 | 13개 | `0.8380` |
+| **Part 3** | Stacking · Blending · 다단계 스태킹 · 메타 모델 가중치 해석 | 13개 | `0.8101` ~ `0.8212` |
 
-Part 1에서 로지스틱 회귀의 학습 원리와 표준화의 효과를 확인한 뒤, Part 2에서 **전처리·피처 엔지니어링 방식을 개선**하고 앙상블 모델로 확장했습니다. 두 단계의 전처리 차이는 [Part 1 → Part 2 변경 사항](#part-1--part-2-변경-사항)에 정리했습니다.
+Part 1에서 로지스틱 회귀의 학습 원리와 표준화의 효과를 확인한 뒤, Part 2에서 **전처리·피처 엔지니어링 방식을 개선**하고 앙상블 모델로 확장했습니다. Part 3에서는 Part 2의 전처리를 그대로 사용해 **Stacking 앙상블**을 구현하고 Part 2의 최고 성능 Voting과 비교했습니다. Part 1과 Part 2의 전처리 차이는 [Part 1 → Part 2 변경 사항](#part-1--part-2-변경-사항)에 정리했습니다.
 
 ---
 
@@ -21,7 +22,7 @@ Part 1에서 로지스틱 회귀의 학습 원리와 표준화의 효과를 확�
 
 ---
 
-# Part 1. Logistic Regression from Scratch vs. Scikit-learn
+# Part 1. Logistic Regression
 
 **로지스틱 회귀(Logistic Regression) 모델을 NumPy로 직접 구현(From Scratch)**하고, 데이터 전처리(표준화) 유무에 따른 성능 변화 및 `scikit-learn` 내장 모델과의 결과를 비교 분석했습니다.
 
@@ -106,7 +107,7 @@ Part 2에서는 Part 1의 전처리 방식을 다음과 같이 변경했습니�
 
 ---
 
-# Part 2. Feature Engineering & Ensemble Learning
+# Part 2. Ensemble
 
 **데이터 누수를 방지한 전처리·피처 엔지니어링**을 수행하고, **동종/이종 모델 앙상블 조합 비교 및 Voting 전략 최적화**를 실험했습니다 (`Untitled5.ipynb`).
 
@@ -170,16 +171,88 @@ Part 2에서는 Part 1의 전처리 방식을 다음과 같이 변경했습니�
 
 ---
 
+# Part 3. Stacking
+
+Part 2의 **데이터 누수 방지 전처리(13개 피처)** 위에 **Stacking 앙상블**을 구현하고, Part 2의 **Weighted Soft Voting(`Cat+RF+SVC`) 및 Blending과의 성능 비교**, **다단계 스태킹(Multi-layer Stacking)**, **메타 모델 가중치(`coef_`) 해석**까지 수행했습니다 (`Ensemble.ipynb`).
+
+## 3.1 전처리 (Part 2와 동일)
+
+* **데이터셋:** Train 712명 / Validation 179명, `test_size=0.2`, `stratify=survived`, `random_state=42`
+* **데이터 누수 방지:** `train_test_split`을 가장 먼저 수행한 후, `x_train` 기준 통계량만 사용하여 결측치 보간 및 표준화(`x_train_s`, `x_val_s`) 진행
+  * **`age`**: `성별(sex) × 객실 등급(pclass)` 그룹별 중앙값으로 대체
+  * **`fare` / `embarked`**: 객실 등급별 운임 중앙값 및 최빈 항구로 대체
+  * **최종 피처 (13개):** [Part 2의 피처 목록](#최종-피처-목록-총-13개)과 동일
+
+## 3.2 Stacking 구조 및 동작 방식
+
+여러 **Base Model(1단계)**의 예측 확률을 새로운 입력 피처로 만들어, **Meta Model(2단계)**이 최종 생존 여부를 학습하는 앙상블 기법입니다.
+
+```text
+[원본 학습 데이터: x_train_s (13개 피처)]
+       │
+       ├──► KNeighborsClassifier (n_neighbors=5)  ──┐
+       ├──► RandomForestClassifier (rf)           ──┼──► 5-Fold Out-of-Fold 예측 확률
+       ├──► SVC (kernel='rbf', probability=True)  ──┤         (meta_train)
+       └──► LogisticRegression (lr)               ──┘               │
+                                                                    ▼
+                                                     [Meta Model: LogisticRegression]
+                                                                    │
+                                                                    ▼
+                                                          최종 생존 여부 예측
+```
+
+1. **`meta_train` 생성 (5-Fold Stratified CV):** `StratifiedKFold(n_splits=5, shuffle=True, random_state=42)`를 사용하여 학습 데이터에 대한 Out-of-Fold(OOF) 예측 확률(`712 × 4`) 생성
+2. **`meta_val` 생성:** 전체 `x_train_s`로 Base Model 4종을 다시 학습한 뒤 `x_val_s`의 예측 확률(`179 × 4`) 생성
+3. **Meta Model 학습 및 예측:** `LogisticRegression(random_state=42)`이 Base Model들의 예측 확률 조합을 학습해 최종 판정
+
+## 3.3 Stacking 단일 성능 (Base: `KNN, RF, SVC, LR` → Meta: `LR`)
+
+| Accuracy | Precision | Recall | F1-score |
+| :---: | :---: | :---: | :---: |
+| `0.8212` | `0.8136` | `0.6957` | `0.7500` |
+
+## 3.4 Weighted Soft Voting vs Stacking vs Blending
+
+Part 2의 최고 성능 앙상블인 **`CatBoost + RandomForest + SVC` Weighted Soft Voting (`0.4 : 0.2 : 0.4`, 3시드 평균)**과 본 단계의 Stacking, 그리고 두 모델의 5:5 Blending 결과를 비교했습니다.
+
+| 모델 전략 | Accuracy | Precision | Recall | F1-score | ROC-AUC |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Weighted Voting (`Cat+RF+SVC`)** | **0.838** | **0.857** | 0.696 | **0.768** | **0.8599** |
+| **Stacking (`KNN+RF+SVC+LR`)** | 0.810 | 0.778 | **0.710** | 0.742 | 0.8515 |
+| **Blending (`Voting + Stacking`)** | 0.810 | 0.778 | **0.710** | 0.742 | 0.8542 |
+
+* **인사이트:** Stacking의 Base Model(`KNN, RF, SVC, LR`)에는 강력한 부스팅 모델인 **`CatBoost`가 빠져 있고** 상대적으로 약한 `KNN`이 포함되어 있어 Weighted Voting 대비 종합 성능이 낮았습니다. 다만 Recall은 Stacking(`0.710`)이 소폭 우세하여 두 모델이 서로 다른 예측 성향을 가짐을 확인했습니다.
+
+## 3.5 다단계 스태킹(Multi-layer Stacking) 실험 (Layer 1 → 4)
+
+* **동일 선형 모델(`LogisticRegression`) 반복 적층:** 선형 결합 위에 선형 결합을 반복하더라도 결정 경계가 바뀌지 않아 Layer 1부터 Layer 4까지 성능이 **`0.8101` / F1 `0.7424`로 정체**되었습니다.
+* **이종 메타 모델(`LR → RF → SVC → CatBoost`) 혼합 적층:**
+
+| Layer | 메타 모델 | Accuracy | F1-score | ROC-AUC | 비고 |
+| :---: | :---: | :---: | :---: | :---: | :--- |
+| 1 | `LR` | **0.8101** | **0.7424** | 0.8515 | 종합 분류 성능 1위 |
+| 2 | `RF` | 0.7933 | 0.7087 | 0.8423 | 과적합으로 하락 |
+| 3 | `SVC` | 0.7989 | 0.7188 | **0.8581** | 변별력(ROC-AUC) 정점 |
+| 4 | `CatBoost` | 0.7933 | 0.7087 | 0.8436 | 재하락 |
+
+* **결론:** 타이타닉과 같은 소규모 데이터셋(712행)에서는 스태킹 층을 깊게 쌓기보다 **1층(`LR`)에서 마무리**하는 것이 가장 안정적입니다.
+
+## 3.6 메타 모델(`LogisticRegression`) 가중치(`coef_`) 해석
+
+메타 모델이 각 Base Model의 예측 확률에 부여한 중요도(`coef_`)를 가로 막대그래프로 시각화한 결과, **`LogisticRegression` > `RandomForest` > `KNN` > `SVC`** 순으로 가중치가 높았습니다.
+
+* 선형 모델(`LogisticRegression`)과 배깅 모델(`RandomForest`)의 의견을 가장 크게 신뢰했습니다.
+* 상대적으로 `KNN`과 `SVC`의 반영 비중은 낮게 학습되어, 모델 조합 선택이 Stacking 성능에 미치는 영향을 직관적으로 확인했습니다.
+
+---
+
 # 전체 성능 비교
 
 | 단계 | 모델 | 피처 | Accuracy | Precision | F1-score |
 | :--- | :--- | :---: | :---: | :---: | :---: |
 | Part 1 | Logistic Regression (Scratch / sklearn, 표준화) | 6개 | 0.8045 | 0.7656 | 0.7368 |
 | Part 2 | Cat + RF + SVC (Weighted Soft Voting) | 13개 | **0.8380** | **0.8571** | **0.7680** |
+| Part 3 | Stacking (`KNN+RF+SVC+LR` → `LR`) | 13개 | 0.810 | 0.778 | 0.742 |
+| Part 3 | Blending (Voting + Stacking, 5:5) | 13개 | 0.810 | 0.778 | 0.742 |
 
----
-
-# 향후 계획 (Next Steps)
-
-* **Stacking 앙상블 확장:** `CatBoost`, `RandomForest`, `SVC` 등을 Base 모델(1단계)로, `LogisticRegression`을 Meta 모델(2단계)로 구성한 `StackingClassifier` 학습
-* **최종 블렌딩(Blending):** **`Weighted Soft Voting` (`Cat 0.4 + RF 0.2 + SVC 0.4`)** 예측 확률과 Stacking 메타 모델 예측 확률을 병합하여 최종 일반화 성능 검증
+최종적으로 **Part 2의 Weighted Soft Voting (`Cat 0.4 + RF 0.2 + SVC 0.4`)이 전 단계 중 가장 높은 성능**을 기록했습니다.
